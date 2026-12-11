@@ -1068,6 +1068,83 @@ namespace tests
             m.assertEqual(topGroup.lastFocusedHID, groupL2Widget.HID)
         end function
 
+        @it("resolves the id among its own members when sibling groups share child ids")
+        function _()
+            ' Given: Two sibling card groups whose buttons have the same ids (e.g. recycled cards)
+            m.renderSiblingCardsTemplate()
+            focusPlugin = m.fwInstance.plugins.focus
+            cardA = m.fwInstance.getWidget("cardA")
+            cardB = m.fwInstance.getWidget("cardB")
+
+            ' When: both cards are told to remember "playButton"
+            cardA.setGroupLastFocusedId("playButton")
+            cardB.setGroupLastFocusedId("playButton")
+
+            ' Then: each card remembers its own playButton, not the other card's
+            m.assertEqual(focusPlugin.groupStack.get(cardA.HID).lastFocusedHID, cardA.getWidget("playButton").HID)
+            m.assertEqual(focusPlugin.groupStack.get(cardB.HID).lastFocusedHID, cardB.getWidget("playButton").HID)
+        end function
+
+        @it("focus entering a card group lands on its own member after setGroupLastFocusedId")
+        function _()
+            ' Given: Two sibling card groups whose buttons have the same ids, both told to remember "playButton"
+            m.renderSiblingCardsTemplate()
+            focusPlugin = m.fwInstance.plugins.focus
+            cardA = m.fwInstance.getWidget("cardA")
+            cardB = m.fwInstance.getWidget("cardB")
+            cardA.setGroupLastFocusedId("playButton")
+            cardB.setGroupLastFocusedId("playButton")
+
+            ' When / Then: focus entering each card lands on that card's own playButton
+            cardB.setFocus()
+            m.assertEqual(focusPlugin.globalFocusHID, cardB.getWidget("playButton").HID)
+            cardA.setFocus()
+            m.assertEqual(focusPlugin.globalFocusHID, cardA.getWidget("playButton").HID)
+        end function
+
+        ' Two card groups under one carousel group, both holding "playButton" and "infoButton"
+        private sub renderSiblingCardsTemplate()
+            template = {
+                id: "siblingCardsRoot",
+                nodeType: "Group",
+                focusGroup: {
+                    defaultFocusId: "cardA"
+                },
+                children: [
+                    m.getCardTemplate("cardA", 0),
+                    m.getCardTemplate("cardB", 300)
+                ]
+            }
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+        end sub
+
+        private function getCardTemplate(cardId as string, x as integer) as object
+            return {
+                id: cardId,
+                nodeType: "Group",
+                fields: { translation: [x, 0] },
+                focusGroup: {
+                    defaultFocusId: "playButton"
+                },
+                children: [
+                    {
+                        id: "playButton",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50, translation: [0, 0] },
+                        focus: {}
+                    },
+                    {
+                        id: "infoButton",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50, translation: [150, 0] },
+                        focus: {}
+                    }
+                ]
+            }
+        end function
+
         ' ======================================================================
         ' TEST SUITE 13: enableDeepLastFocusId (Deep Focus Memory)
         ' ======================================================================

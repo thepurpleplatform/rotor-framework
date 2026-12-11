@@ -338,12 +338,15 @@ namespace Rotor
                 plugin = m.getFrameworkInstance().plugins[PRIMARY_FOCUS_PLUGIN_KEY]
 
                 ' Determine ancestorHID for search context
-                ' If this is a focus item, use parent group's HID to find siblings
+                ' A focus group searches its own members: its parent may hold other groups with the same
+                ' child ids (e.g. recycled cards), which would resolve to another group's widget.
+                ' A focus item searches its parent group to find its siblings.
+                isGroupWidget = plugin.groupStack.get(m.HID) <> invalid
                 ancestorGroups = plugin.findAncestorGroups(m.HID)
-                if ancestorGroups.count() > 0
-                    ancestorHID = ancestorGroups[0]
-                else
+                if isGroupWidget or ancestorGroups.count() = 0
                     ancestorHID = m.HID
+                else
+                    ancestorHID = ancestorGroups[0]
                 end if
 
                 ' Resolve id to HID - check focusItemStack first, then groupStack
