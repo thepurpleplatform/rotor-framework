@@ -410,6 +410,7 @@ namespace Rotor
         enableFocusNavigation = true
 
         ' State tracking
+        isDestroyed = false
         globalFocusHID = ""
         globalFocusId = ""
         lastNavigationDirection = ""
@@ -719,9 +720,18 @@ namespace Rotor
             ' Notify all ancestor groups BEFORE applying focus (from highest ancestor to closest parent)
             m.notifyFocusAtAncestorGroups(focusItem.HID, allAffectedGroups)
 
+            ' A group callback may have re-rendered the target or the last focused item, which replaces its
+            ' FocusItem (same HID, new instance) or removes it, so both are looked up again.
+            focusItem = m.focusItemStack.get(HID)
+            if focusItem = invalid or (isFocused and not m.isFocusableItem(focusItem))
+                if isFocused then m.notifyFocusAtAncestorGroups(m.globalFocusHID, allAffectedGroups)
+                return false
+            end if
+
             ' Blur the previously focused item (after notification)
-            if m.globalFocusHID <> "" and lastFocused <> invalid
-                lastFocused.applyFocus(false, enableNativeFocus)
+            if m.globalFocusHID <> ""
+                lastFocused = m.focusItemStack.get(m.globalFocusHID)
+                if lastFocused <> invalid then lastFocused.applyFocus(false, enableNativeFocus)
             end if
 
             ' Apply focus state (focused/blurred) to the target item.
@@ -742,6 +752,11 @@ namespace Rotor
 
         end function
 
+        function isFocusableItem(focusItem as object) as boolean
+            if focusItem = invalid or focusItem.node = invalid then return false
+            return focusItem.isEnabled <> false and focusItem.node.visible <> false
+        end function
+
         '
         ' notifyFocusAtAncestorGroups - Applies the correct focus state (in focus chain or not) to a list of group HIDs
         '
@@ -754,9 +769,12 @@ namespace Rotor
             if groupHIDs.Count() > 0
                 for each groupHID in groupHIDs
 
+                    ' An earlier group's callback may have removed this group
                     group = m.groupStack.get(groupHID)
-                    isInFocusChain = Rotor.Utils.isAncestorHID(groupHID, HID)
-                    group.applyFocus(isInFocusChain)
+                    if group <> invalid
+                        isInFocusChain = Rotor.Utils.isAncestorHID(groupHID, HID)
+                        group.applyFocus(isInFocusChain)
+                    end if
 
                 end for
             end if
@@ -980,7 +998,7 @@ namespace Rotor
                 else
                     ' String nodeId - try to resolve target
                     if nodeId <> ""
-                        otherGroup = m.groupStack.getByNodeId(nodeId)
+                        otherGroup = m.findGroupByNodeIdNearest(nodeId, groupHID)
                         if otherGroup <> invalid
                             newHID = m.capturingFocus_recursively(otherGroup.HID, direction)
                         end if
@@ -1021,8 +1039,45 @@ namespace Rotor
             return newHID
         end function
 
+        ' A direction config names a group by node id, and the same id can exist in several subtrees
+        ' (e.g. two stacked screens of the same kind). The group sharing the deepest widget ancestor
+        ' with the declaring group wins; on a tie the first match, as before.
+        function findGroupByNodeIdNearest(nodeId as string, fromHID as string) as object
+            nearestGroup = invalid
+            nearestDepth = -1
+            groups = m.groupStack.getAll()
+            for each HID in groups
+                group = groups[HID]
+                if group.id = nodeId
+                    depth = Len(m.findCommonAncestorHID(HID, fromHID))
+                    if depth > nearestDepth
+                        nearestGroup = group
+                        nearestDepth = depth
+                    end if
+                end if
+            end for
+            return nearestGroup
+        end function
+
+        function findCommonAncestorHID(HID as string, otherHID as string) as string
+            maxLength = Len(HID)
+            if Len(otherHID) < maxLength then maxLength = Len(otherHID)
+            length = 0
+            while length < maxLength and Mid(HID, length + 1, 1) = Mid(otherHID, length + 1, 1)
+                length++
+            end while
+            ' A common character prefix can end inside a sibling's HID segment, so it is shortened to a real widget
+            commonHID = Left(HID, length)
+            while Len(commonHID) > 1 and not m.widgetTree.hasByHID(commonHID)
+                commonHID = Left(commonHID, Len(commonHID) - 1)
+            end while
+            return commonHID
+        end function
+
         ' * KEY EVENT HANDLER
         function onKeyEventHandler(key as string, press as boolean) as object
+            ' The scene can still deliver a key after destroy() (e.g. the release of the key that confirmed the exit)
+            if m.isDestroyed then return m.parseOnKeyEventResult(key, false, false)
             ' Check long-press
             if m.enableLongPressFeature = true
                 m.checkLongPressState(key, press)
@@ -1222,6 +1277,7 @@ namespace Rotor
             ' remaining stack references and release plugin-level resources -- we do
             ' NOT re-run remove()/entry.destroy(), which would touch already-freed
             ' widget nodes and crash.
+            m.isDestroyed = true
             m.groupStack.clear()
             m.focusItemStack.clear()
             if m.longPressTimer <> invalid
@@ -1557,9 +1613,8 @@ namespace Rotor
             function getFallbackNodeId() as string
                 if m.lastFocusedHID <> ""
                     ' Note: lastFocusedHID is already a HID, not a nodeId, so we need to get the nodeId
-                    lastFocusedItem = m.focusItemsRef.get(m.lastFocusedHID)
-                    if lastFocusedItem <> invalid
-                        return lastFocusedItem.id
+                    if m.isFocusableMember(m.lastFocusedHID) and m.focusItemsRef.has(m.lastFocusedHID)
+                        return m.focusItemsRef.get(m.lastFocusedHID).id
                     end if
                 end if
 
@@ -1577,7 +1632,7 @@ namespace Rotor
 
                 ' Use lastFocusedHID if available AND still exists (check both focusItems and groups)
                 if not m.isSpatialEnterEnabledForDirection(direction) and m.lastFocusedHID <> ""
-                    if m.focusItemsRef.has(m.lastFocusedHID) or m.groupsRef.has(m.lastFocusedHID)
+                    if m.isFocusableMember(m.lastFocusedHID)
                         return m.lastFocusedHID
                     end if
                 end if
@@ -1592,24 +1647,32 @@ namespace Rotor
                 focusItemsHIDlist = m.getGroupMembersHIDs()
 
                 if defaultFocusId <> ""
-                    if focusItemsHIDlist.Count() > 0
-                        ' Try find valid HID in focusItems by node id
-                        focusItemHID = m.findHIDinFocusItemsByNodeId(defaultFocusId, focusItemsHIDlist)
-                        if focusItemHID <> ""
-                            return focusItemHID
-                        end if
-                    end if
+                    ' Try find valid HID in focusItems by node id
+                    focusItemHID = m.findHIDinFocusItemsByNodeId(defaultFocusId, focusItemsHIDlist)
                     ' If not found as focusItem, return defaultFocusId string
                     ' so capturingFocus_recursively can try to resolve it as a group
-                    return defaultFocusId
+                    if focusItemHID = "" then return defaultFocusId
+                    if m.isFocusableMember(focusItemHID) then return focusItemHID
                 end if
 
-                ' Last resort: pick the first available member of the group
+                ' Last resort: pick the first member that can take the focus
+                for each memberHID in focusItemsHIDlist
+                    if m.isFocusableMember(memberHID) then return memberHID
+                end for
+                ' No member can take the focus: the first one keeps the earlier outcome (focus stays where it is)
                 if focusItemsHIDlist.Count() > 0
                     return focusItemsHIDlist[0]
                 end if
 
                 return HID
+            end function
+
+            ' A nested group always qualifies; a focus item only when it is enabled and visible
+            function isFocusableMember(HID as string) as boolean
+                if m.groupsRef.has(HID) then return true
+                focusItem = m.focusItemsRef.get(HID)
+                if focusItem = invalid or focusItem.node = invalid then return false
+                return focusItem.isEnabled <> false and focusItem.node.visible <> false
             end function
 
             function findHIDinFocusItemsByNodeId(nodeId as string, focusItemsHIDlist as object) as string

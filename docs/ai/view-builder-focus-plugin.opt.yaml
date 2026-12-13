@@ -68,7 +68,7 @@ directionValues:
     false: "BLOCKS direction (nothing happens, key consumed)"
     true/empty/undefined: "Falls through to spatial navigation"
   onFocusGroup:
-    string: "Navigate to that group/item — may EXIT group"
+    string: "Navigate to that group/item — may EXIT group. Several groups with the same node ID → the one nearest to the declaring group (deepest common ancestor widget) wins"
     function: "Dynamic, evaluated at runtime"
     true: "BLOCKS exit (stays on current, key consumed)"
     false/undefined: "Continue bubbling to next ancestor"
@@ -85,7 +85,7 @@ rules:
   RULE_3: "Nav priority: 1)Static direction 2)Spatial nav (within group) 3)BubblingFocus"
   RULE_4: "Spatial nav ONLY within single group. Cannot cross groups. Candidates: FocusItems + child Groups with enableSpatialNavigation:true"
   RULE_5: "Group direction triggers ONLY when: FocusItem NO static dir AND spatial found NOTHING AND bubbling reaches group"
-  RULE_6: "Group direction: string=navigate(may EXIT), true=BLOCKS(stays), false/undefined=continue bubbling"
+  RULE_6: "Group direction: string=navigate(may EXIT; shared node ID → nearest group to the declaring one), true=BLOCKS(stays), false/undefined=continue bubbling"
   RULE_7: "group.right=true does NOT block internal spatial nav. Only blocks EXITING when spatial finds nothing."
   RULE_8_exitMethods:
     method1: "FocusItem explicit direction → EXITS immediately (bypasses group config)"
@@ -94,15 +94,17 @@ rules:
   RULE_9: "group.left=true blocks exit. EXCEPTION: FocusItem explicit directions still work!"
   RULE_10_flow: "FocusItem(no dir) → Spatial(nothing) → Group.dir? → 'nodeId'=EXIT | true=STOP | false=continue | no ancestor=stay"
   RULE_11_capturingPriority:
-    1: "group.lastFocusedHID (if exists and still valid) [AUTO-SAVED]"
-    2: "group.defaultFocusId [CONFIGURED]"
+    1: "group.lastFocusedHID (if it still exists and can take the focus: enabled and visible) [AUTO-SAVED]"
+    2: "group.defaultFocusId [CONFIGURED] (skipped when it names a disabled or hidden focus item)"
     3: "Deep search (if defaultFocusId not found immediately)"
-    4: "Child member fallback — if no defaultFocusId, picks an available group member. Order is non-deterministic (AA iteration). defaultFocusId always recommended."
+    4: "Child member fallback — picks a member that can take the focus (nested group, or enabled and visible focus item); none → focus stays. Order is non-deterministic (AA iteration). defaultFocusId always recommended."
   RULE_11b_focusMemory:
     enableLastFocusId: "boolean (default: true) — when true, stores lastFocusedHID; on re-entry lastFocusedHID takes priority over defaultFocusId. When false, defaultFocusId is ALWAYS used on every focus entry (function is called every time), making focus resolution fully dynamic."
     enableDeepLastFocusId: "boolean (default: false) — ancestors also store lastFocusedHID from any depth"
     useCase_enableLastFocusId_false: "Spotlight rail always starting from first item, or group where entry point depends on runtime state. Note: if combined with no defaultFocusId, always falls back to non-deterministic child member on every entry. Always pair with a defaultFocusId (preferably a function)."
     useCase_enableDeepLastFocusId: "Nested groups (mainMenu > subMenu > item): set enableDeepLastFocusId:true on mainMenu to remember deeply nested item."
+  RULE_11c_setFocusRevalidation: "Group callbacks run before the target gets the focus and may re-render or remove focus items: setFocus looks the target and the previous item up again, and refuses a target that is gone, disabled or hidden (groups notified back)."
+  RULE_11d_afterDestroy: "After the plugin is destroyed, onKeyEventHandler leaves every key unhandled (e.g. the release of the key that closed the app)."
   RULE_12: "defaultFocusId targets: FocusItem ID → direct focus | Group ID → recursive capturing | nonExistent → deep search"
   RULE_13: "Deep search: triggers when defaultFocusId not found in immediate children. Searches all descendant FocusItems and Groups."
   RULE_14: "enableSpatialEnter: entering group uses spatial nav from direction. Finds closest item, falls back to defaultFocusId. Ignores lastFocusedHID."

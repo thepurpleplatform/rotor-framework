@@ -1,0 +1,530 @@
+import "pkg:/source/RotorFramework.bs"
+import "pkg:/source/engine/Constants.bs"
+import "pkg:/components/tests/focusPluginTest/FocusPluginTest.template.bs"
+
+namespace tests
+
+    ' Focus plugin robustness: group callbacks that re-render or remove focus items during setFocus,
+    ' group fallback over members that cannot take the focus, direction node ids shared by several
+    ' subtrees, and key events after destroy. A separate suite, so the main focus suite stays within
+    ' its node test time limit.
+    @SGNode("focusPluginTest")
+    @suite("FocusPluginTestSuite robustness")
+    class FocusPluginRobustnessTestSuite extends rooibos.BaseTestSuite
+
+        fwInstance as Rotor.Framework
+
+        protected override function beforeEach()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(getFocusTestTemplate())
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("topWidget").setFocus()
+        end function
+
+        protected override function afterEach()
+            m.fwInstance.destroy()
+            m.fwInstance = invalid
+        end function
+
+        ' ======================================================================
+        ' TEST SUITE: setFocus when a group callback re-renders focus items
+        ' ======================================================================
+
+        @describe("setFocus when a group callback re-renders focus items")
+
+        @it("focuses the re-created target when an ancestor group's callback re-renders it")
+        function _()
+            ' Given: A panel group that re-renders its item whenever the focus enters it
+            template = {
+                id: "rrRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "rrFirst" },
+                children: [
+                    {
+                        id: "rrFirst",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50 },
+                        focus: {}
+                    },
+                    {
+                        id: "rrPanel",
+                        nodeType: "Group",
+                        focusGroup: {
+                            onFocusChanged: sub(isFocused as boolean)
+                                if not isFocused then return
+                                m.rerenderCount = (m.rerenderCount ?? 0) + 1
+                                m.getWidget("rrTarget").render({ focus: { isEnabled: true } })
+                            end sub
+                        },
+                        children: [
+                            {
+                                id: "rrTarget",
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50, translation: [0, 100] },
+                                focus: {}
+                            }
+                        ]
+                    }
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("rrFirst").setFocus()
+
+            ' When: The focus moves to the item the callback re-renders
+            target = m.fwInstance.getWidget("rrTarget")
+            isChanged = target.setFocus()
+
+            ' Then: The re-created item has the focus, the previous one is blurred
+            m.assertEqual(m.fwInstance.getWidget("rrPanel").rerenderCount, 1)
+            m.assertTrue(isChanged)
+            m.assertEqual(m.fwInstance.plugins.focus.globalFocusId, "rrTarget")
+            m.assertTrue(target.isFocused())
+            m.assertFalse(m.fwInstance.getWidget("rrFirst").isFocused())
+        end function
+
+        @it("refuses the focus and restores the groups when an ancestor group's callback disables the target")
+        function _()
+            ' Given: A panel group that disables its item whenever the focus enters it
+            template = {
+                id: "rdRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "rdFirst" },
+                children: [
+                    {
+                        id: "rdFirst",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50 },
+                        focus: {}
+                    },
+                    {
+                        id: "rdPanel",
+                        nodeType: "Group",
+                        focusGroup: {
+                            onFocusChanged: sub(isFocused as boolean)
+                                if not isFocused then return
+                                m.getWidget("rdTarget").render({ focus: { isEnabled: false } })
+                            end sub
+                        },
+                        children: [
+                            {
+                                id: "rdTarget",
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50, translation: [0, 100] },
+                                focus: {}
+                            }
+                        ]
+                    }
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("rdFirst").setFocus()
+
+            ' When: The focus moves to the item the callback disables
+            isChanged = m.fwInstance.getWidget("rdTarget").setFocus()
+
+            ' Then: The focus stays where it was and the panel is out of the focus chain again
+            m.assertFalse(isChanged)
+            m.assertEqual(m.fwInstance.plugins.focus.globalFocusId, "rdFirst")
+            m.assertTrue(m.fwInstance.getWidget("rdFirst").isFocused())
+            m.assertFalse(m.fwInstance.getWidget("rdPanel").isFocused())
+        end function
+
+        @it("blurs the re-created previous item when its group's callback re-renders it")
+        function _()
+            ' Given: A group that re-renders its item whenever the focus leaves it
+            template = {
+                id: "rbRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "rbLeftItem" },
+                children: [
+                    {
+                        id: "rbLeft",
+                        nodeType: "Group",
+                        focusGroup: {
+                            onFocusChanged: sub(isFocused as boolean)
+                                if isFocused then return
+                                m.rerenderCount = (m.rerenderCount ?? 0) + 1
+                                m.getWidget("rbLeftItem").render({ focus: { isEnabled: true } })
+                            end sub
+                        },
+                        children: [
+                            {
+                                id: "rbLeftItem",
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50 },
+                                focus: {}
+                            }
+                        ]
+                    },
+                    {
+                        id: "rbRight",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50, translation: [200, 0] },
+                        focus: {}
+                    }
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("rbLeftItem").setFocus()
+
+            ' When: The focus moves out of the group
+            isChanged = m.fwInstance.getWidget("rbRight").setFocus()
+
+            ' Then: The new item has the focus and the re-created previous item is blurred
+            m.assertEqual(m.fwInstance.getWidget("rbLeft").rerenderCount, 1)
+            m.assertTrue(isChanged)
+            m.assertEqual(m.fwInstance.plugins.focus.globalFocusId, "rbRight")
+            m.assertFalse(m.fwInstance.getWidget("rbLeftItem").isFocused())
+        end function
+
+        @it("skips a group that an earlier group's callback removed during the notification")
+        function _()
+            ' Given: An outer group that erases its inner group (holding the focus) when the focus leaves
+            template = {
+                id: "raRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "raOld" },
+                children: [
+                    {
+                        id: "raOuter",
+                        nodeType: "Group",
+                        focusGroup: {
+                            onFocusChanged: sub(isFocused as boolean)
+                                if isFocused then return
+                                m.getWidget("raInner").erase()
+                            end sub
+                        },
+                        children: [
+                            {
+                                id: "raInner",
+                                nodeType: "Group",
+                                focusGroup: {},
+                                children: [
+                                    {
+                                        id: "raOld",
+                                        nodeType: "Rectangle",
+                                        fields: { width: 100, height: 50 },
+                                        focus: {}
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        id: "raNew",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50, translation: [200, 0] },
+                        focus: {}
+                    }
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("raOld").setFocus()
+
+            ' When: The focus moves out of the outer group
+            isChanged = m.fwInstance.getWidget("raNew").setFocus()
+
+            ' Then: The inner group is gone and the new item has the focus
+            m.assertInvalid(m.fwInstance.getWidget("raInner"))
+            m.assertTrue(isChanged)
+            m.assertEqual(m.fwInstance.plugins.focus.globalFocusId, "raNew")
+            m.assertTrue(m.fwInstance.getWidget("raNew").isFocused())
+        end function
+
+        ' ======================================================================
+        ' TEST SUITE: group fallback skips members that cannot take the focus
+        ' ======================================================================
+
+        @describe("group fallback skips members that cannot take the focus")
+
+        @it("does not return to a disabled last focused member")
+        function _()
+            ' Given: fbRight remembers fbRight2, which is disabled afterwards
+            m.renderFallbackTemplate("")
+            focusPlugin = m.fwInstance.plugins.focus
+            m.fwInstance.getWidget("fbRight2").setFocus()
+            m.fwInstance.getWidget("fbLeft").setFocus()
+            rightGroup = focusPlugin.groupStack.get(m.fwInstance.getWidget("fbRight").HID)
+            m.assertEqual(rightGroup.lastFocusedHID, m.fwInstance.getWidget("fbRight2").HID)
+            m.fwInstance.getWidget("fbRight2").render({ focus: { isEnabled: false } })
+
+            ' When: The focus enters the group
+            isChanged = focusPlugin.setFocus("fbRight")
+
+            ' Then: The first member that can take the focus gets it
+            m.assertTrue(isChanged)
+            m.assertEqual(focusPlugin.globalFocusId, "fbRight1")
+        end function
+
+        @it("does not return to an invisible last focused member")
+        function _()
+            ' Given: fbRight remembers fbRight2, which is hidden afterwards
+            m.renderFallbackTemplate("")
+            focusPlugin = m.fwInstance.plugins.focus
+            m.fwInstance.getWidget("fbRight2").setFocus()
+            m.fwInstance.getWidget("fbLeft").setFocus()
+            m.fwInstance.getWidget("fbRight2").node.visible = false
+
+            ' When: The focus enters the group
+            isChanged = focusPlugin.setFocus("fbRight")
+
+            ' Then: The visible member gets the focus
+            m.assertTrue(isChanged)
+            m.assertEqual(focusPlugin.globalFocusId, "fbRight1")
+        end function
+
+        @it("skips a disabled defaultFocusId member")
+        function _()
+            ' Given: fbRight defaults to fbRight1, which is disabled
+            m.renderFallbackTemplate("fbRight1")
+            focusPlugin = m.fwInstance.plugins.focus
+            m.fwInstance.getWidget("fbRight1").render({ focus: { isEnabled: false } })
+
+            ' When: The focus enters the group
+            isChanged = focusPlugin.setFocus("fbRight")
+
+            ' Then: The member that can take the focus gets it
+            m.assertTrue(isChanged)
+            m.assertEqual(focusPlugin.globalFocusId, "fbRight2")
+        end function
+
+        @it("leaves the focus in place when no member can take it")
+        function _()
+            ' Given: Every member of fbRight is disabled
+            m.renderFallbackTemplate("")
+            focusPlugin = m.fwInstance.plugins.focus
+            m.fwInstance.getWidget("fbRight1").render({ focus: { isEnabled: false } })
+            m.fwInstance.getWidget("fbRight2").render({ focus: { isEnabled: false } })
+
+            ' When: The focus is asked to enter the group
+            isChanged = focusPlugin.setFocus("fbRight")
+
+            ' Then: Nothing changes
+            m.assertFalse(isChanged)
+            m.assertEqual(focusPlugin.globalFocusId, "fbLeft")
+        end function
+
+        @it("getFallbackNodeId skips a disabled last focused member")
+        function _()
+            ' Given: fbRight remembers fbRight2, which is disabled afterwards
+            m.renderFallbackTemplate("fbRight1")
+            focusPlugin = m.fwInstance.plugins.focus
+            m.fwInstance.getWidget("fbRight2").setFocus()
+            m.fwInstance.getWidget("fbLeft").setFocus()
+            rightGroup = focusPlugin.groupStack.get(m.fwInstance.getWidget("fbRight").HID)
+            m.assertEqual(rightGroup.getFallbackNodeId(), "fbRight2")
+            m.fwInstance.getWidget("fbRight2").render({ focus: { isEnabled: false } })
+
+            ' Then: The fallback node id is the defaultFocusId
+            m.assertEqual(rightGroup.getFallbackNodeId(), "fbRight1")
+        end function
+
+        ' ======================================================================
+        ' TEST SUITE: direction node id resolves to the nearest group
+        ' ======================================================================
+
+        @describe("direction node id resolves to the nearest group")
+
+        @it("moves the focus to the group of the same subtree when two subtrees share the node id")
+        function _()
+            ' Given: Two pages with the same "header" and "sections" group ids
+            m.renderTwinPagesTemplate()
+            focusPlugin = m.fwInstance.plugins.focus
+
+            ' When / Then: Down from each page's header lands on that page's sections
+            m.fwInstance.getWidget("twHeaderItemA").setFocus()
+            m.fwInstance.getWidget("twHeaderItemA").triggerKeyPress("down")
+            m.assertEqual(focusPlugin.globalFocusId, "twSectionItemA")
+
+            m.fwInstance.getWidget("twHeaderItemB").setFocus()
+            m.fwInstance.getWidget("twHeaderItemB").triggerKeyPress("down")
+            m.assertEqual(focusPlugin.globalFocusId, "twSectionItemB")
+        end function
+
+        @it("findGroupByNodeIdNearest returns the group sharing the deepest ancestor")
+        function _()
+            ' Given: Two pages with the same "header" and "sections" group ids
+            m.renderTwinPagesTemplate()
+            focusPlugin = m.fwInstance.plugins.focus
+            headerA = m.fwInstance.getWidget("twPageA/header")
+            headerB = m.fwInstance.getWidget("twPageB/header")
+
+            ' Then: Each header resolves "sections" in its own page
+            m.assertEqual(focusPlugin.findGroupByNodeIdNearest("sections", headerA.HID).HID, m.fwInstance.getWidget("twPageA/sections").HID)
+            m.assertEqual(focusPlugin.findGroupByNodeIdNearest("sections", headerB.HID).HID, m.fwInstance.getWidget("twPageB/sections").HID)
+            m.assertInvalid(focusPlugin.findGroupByNodeIdNearest("missing", headerA.HID))
+        end function
+
+        @it("findCommonAncestorHID returns the HID of a real common ancestor widget")
+        function _()
+            ' Given: Two pages under one root
+            m.renderTwinPagesTemplate()
+            focusPlugin = m.fwInstance.plugins.focus
+            headerA = m.fwInstance.getWidget("twPageA/header")
+            sectionsA = m.fwInstance.getWidget("twPageA/sections")
+            headerB = m.fwInstance.getWidget("twPageB/header")
+
+            ' Then: Siblings share their page, the two pages share the root
+            m.assertEqual(focusPlugin.findCommonAncestorHID(headerA.HID, sectionsA.HID), m.fwInstance.getWidget("twPageA").HID)
+            m.assertEqual(focusPlugin.findCommonAncestorHID(headerA.HID, headerB.HID), m.fwInstance.getWidget("twRoot").HID)
+            m.assertEqual(focusPlugin.findCommonAncestorHID(headerA.HID, headerA.HID), headerA.HID)
+        end function
+
+        ' ======================================================================
+        ' TEST SUITE: key events after destroy
+        ' ======================================================================
+
+        @describe("key events after destroy")
+
+        @it("onKeyEventHandler leaves keys unhandled after the plugin is destroyed")
+        function _()
+            ' Given: A destroyed plugin with the long press feature on
+            focusPlugin = m.fwInstance.plugins.focus
+            focusPlugin.enableLongPressFeature = true
+            m.assertFalse(focusPlugin.isDestroyed)
+            focusPlugin.destroy()
+            m.assertTrue(focusPlugin.isDestroyed)
+
+            ' When: The press and the release of a key still arrive
+            pressResult = focusPlugin.onKeyEventHandler("OK", true)
+            releaseResult = focusPlugin.onKeyEventHandler("OK", false)
+
+            ' Then: Both are left unhandled
+            m.assertFalse(pressResult.handled)
+            m.assertFalse(releaseResult.handled)
+            m.assertEqual(releaseResult.key, "OK")
+        end function
+
+        @it("onKeyEventHandler leaves keys unhandled after the framework is destroyed")
+        function _()
+            ' Given: The framework is destroyed while the long press feature is on
+            focusPlugin = m.fwInstance.plugins.focus
+            focusPlugin.enableLongPressFeature = true
+            m.fwInstance.destroy()
+
+            ' When: The release of the key that closed the app arrives
+            result = focusPlugin.onKeyEventHandler("OK", false)
+
+            ' Then: It is left unhandled
+            m.assertTrue(focusPlugin.isDestroyed)
+            m.assertFalse(result.handled)
+
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(getFocusTestTemplate())
+        end function
+
+        ' fbRoot: fbLeft on the left, the fbRight group (fbRight1, fbRight2) on the right; focus on fbLeft
+        sub renderFallbackTemplate(rightDefaultFocusId as string)
+            template = {
+                id: "fbRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "fbLeft" },
+                children: [
+                    {
+                        id: "fbLeft",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50 },
+                        focus: {}
+                    },
+                    {
+                        id: "fbRight",
+                        nodeType: "Group",
+                        focusGroup: { defaultFocusId: rightDefaultFocusId },
+                        children: [
+                            {
+                                id: "fbRight1",
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50, translation: [200, 0] },
+                                focus: {}
+                            },
+                            {
+                                id: "fbRight2",
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50, translation: [200, 100] },
+                                focus: {}
+                            }
+                        ]
+                    }
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("fbLeft").setFocus()
+        end sub
+
+        ' twRoot: two pages (twPageA, twPageB), each with a "header" group whose down is "sections"
+        sub renderTwinPagesTemplate()
+            template = {
+                id: "twRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "twPageA" },
+                children: [
+                    m.twinPage("A", 0),
+                    m.twinPage("B", 400)
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+        end sub
+
+        function twinPage(suffix as string, x as integer) as object
+            return {
+                id: `twPage${suffix}`,
+                nodeType: "Group",
+                fields: { translation: [x, 0] },
+                focusGroup: { defaultFocusId: "header" },
+                children: [
+                    {
+                        id: "header",
+                        nodeType: "Group",
+                        focusGroup: { down: "sections" },
+                        children: [
+                            {
+                                id: `twHeaderItem${suffix}`,
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50 },
+                                focus: {}
+                            }
+                        ]
+                    },
+                    {
+                        id: "sections",
+                        nodeType: "Group",
+                        focusGroup: {},
+                        children: [
+                            {
+                                id: `twSectionItem${suffix}`,
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50, translation: [0, 200] },
+                                focus: {}
+                            }
+                        ]
+                    }
+                ]
+            }
+        end function
+
+    end class
+end namespace
