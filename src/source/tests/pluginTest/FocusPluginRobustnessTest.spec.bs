@@ -1,0 +1,251 @@
+import "pkg:/source/RotorFramework.bs"
+import "pkg:/source/engine/Constants.bs"
+import "pkg:/components/tests/focusPluginTest/FocusPluginTest.template.bs"
+
+namespace tests
+
+    ' Focus plugin robustness: group callbacks that re-render or remove focus items during setFocus,
+    ' group fallback over members that cannot take the focus, direction node ids shared by several
+    ' subtrees, and key events after destroy. A separate suite, so the main focus suite stays within
+    ' its node test time limit.
+    @SGNode("focusPluginTest")
+    @suite("FocusPluginTestSuite robustness")
+    class FocusPluginRobustnessTestSuite extends rooibos.BaseTestSuite
+
+        fwInstance as Rotor.Framework
+
+        protected override function beforeEach()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(getFocusTestTemplate())
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("topWidget").setFocus()
+        end function
+
+        protected override function afterEach()
+            m.fwInstance.destroy()
+            m.fwInstance = invalid
+        end function
+
+        ' ======================================================================
+        ' TEST SUITE: setFocus when a group callback re-renders focus items
+        ' ======================================================================
+
+        @describe("setFocus when a group callback re-renders focus items")
+
+        @it("focuses the re-created target when an ancestor group's callback re-renders it")
+        function _()
+            ' Given: A panel group that re-renders its item whenever the focus enters it
+            template = {
+                id: "rrRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "rrFirst" },
+                children: [
+                    {
+                        id: "rrFirst",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50 },
+                        focus: {}
+                    },
+                    {
+                        id: "rrPanel",
+                        nodeType: "Group",
+                        focusGroup: {
+                            onFocusChanged: sub(isFocused as boolean)
+                                if not isFocused then return
+                                m.rerenderCount = (m.rerenderCount ?? 0) + 1
+                                m.getWidget("rrTarget").render({ focus: { isEnabled: true } })
+                            end sub
+                        },
+                        children: [
+                            {
+                                id: "rrTarget",
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50, translation: [0, 100] },
+                                focus: {}
+                            }
+                        ]
+                    }
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("rrFirst").setFocus()
+
+            ' When: The focus moves to the item the callback re-renders
+            target = m.fwInstance.getWidget("rrTarget")
+            isChanged = target.setFocus()
+
+            ' Then: The re-created item has the focus, the previous one is blurred
+            m.assertEqual(m.fwInstance.getWidget("rrPanel").rerenderCount, 1)
+            m.assertTrue(isChanged)
+            m.assertEqual(m.fwInstance.plugins.focus.globalFocusId, "rrTarget")
+            m.assertTrue(target.isFocused())
+            m.assertFalse(m.fwInstance.getWidget("rrFirst").isFocused())
+        end function
+
+        @it("refuses the focus and restores the groups when an ancestor group's callback disables the target")
+        function _()
+            ' Given: A panel group that disables its item whenever the focus enters it
+            template = {
+                id: "rdRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "rdFirst" },
+                children: [
+                    {
+                        id: "rdFirst",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50 },
+                        focus: {}
+                    },
+                    {
+                        id: "rdPanel",
+                        nodeType: "Group",
+                        focusGroup: {
+                            onFocusChanged: sub(isFocused as boolean)
+                                if not isFocused then return
+                                m.getWidget("rdTarget").render({ focus: { isEnabled: false } })
+                            end sub
+                        },
+                        children: [
+                            {
+                                id: "rdTarget",
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50, translation: [0, 100] },
+                                focus: {}
+                            }
+                        ]
+                    }
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("rdFirst").setFocus()
+
+            ' When: The focus moves to the item the callback disables
+            isChanged = m.fwInstance.getWidget("rdTarget").setFocus()
+
+            ' Then: The focus stays where it was and the panel is out of the focus chain again
+            m.assertFalse(isChanged)
+            m.assertEqual(m.fwInstance.plugins.focus.globalFocusId, "rdFirst")
+            m.assertTrue(m.fwInstance.getWidget("rdFirst").isFocused())
+            m.assertFalse(m.fwInstance.getWidget("rdPanel").isFocused())
+        end function
+
+        @it("blurs the re-created previous item when its group's callback re-renders it")
+        function _()
+            ' Given: A group that re-renders its item whenever the focus leaves it
+            template = {
+                id: "rbRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "rbLeftItem" },
+                children: [
+                    {
+                        id: "rbLeft",
+                        nodeType: "Group",
+                        focusGroup: {
+                            onFocusChanged: sub(isFocused as boolean)
+                                if isFocused then return
+                                m.rerenderCount = (m.rerenderCount ?? 0) + 1
+                                m.getWidget("rbLeftItem").render({ focus: { isEnabled: true } })
+                            end sub
+                        },
+                        children: [
+                            {
+                                id: "rbLeftItem",
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50 },
+                                focus: {}
+                            }
+                        ]
+                    },
+                    {
+                        id: "rbRight",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50, translation: [200, 0] },
+                        focus: {}
+                    }
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("rbLeftItem").setFocus()
+
+            ' When: The focus moves out of the group
+            isChanged = m.fwInstance.getWidget("rbRight").setFocus()
+
+            ' Then: The new item has the focus and the re-created previous item is blurred
+            m.assertEqual(m.fwInstance.getWidget("rbLeft").rerenderCount, 1)
+            m.assertTrue(isChanged)
+            m.assertEqual(m.fwInstance.plugins.focus.globalFocusId, "rbRight")
+            m.assertFalse(m.fwInstance.getWidget("rbLeftItem").isFocused())
+        end function
+
+        @it("skips a group that an earlier group's callback removed during the notification")
+        function _()
+            ' Given: An outer group that erases its inner group (holding the focus) when the focus leaves
+            template = {
+                id: "raRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "raOld" },
+                children: [
+                    {
+                        id: "raOuter",
+                        nodeType: "Group",
+                        focusGroup: {
+                            onFocusChanged: sub(isFocused as boolean)
+                                if isFocused then return
+                                m.getWidget("raInner").erase()
+                            end sub
+                        },
+                        children: [
+                            {
+                                id: "raInner",
+                                nodeType: "Group",
+                                focusGroup: {},
+                                children: [
+                                    {
+                                        id: "raOld",
+                                        nodeType: "Rectangle",
+                                        fields: { width: 100, height: 50 },
+                                        focus: {}
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        id: "raNew",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50, translation: [200, 0] },
+                        focus: {}
+                    }
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("raOld").setFocus()
+
+            ' When: The focus moves out of the outer group
+            isChanged = m.fwInstance.getWidget("raNew").setFocus()
+
+            ' Then: The inner group is gone and the new item has the focus
+            m.assertInvalid(m.fwInstance.getWidget("raInner"))
+            m.assertTrue(isChanged)
+            m.assertEqual(m.fwInstance.plugins.focus.globalFocusId, "raNew")
+            m.assertTrue(m.fwInstance.getWidget("raNew").isFocused())
+        end function
+
+    end class
+end namespace

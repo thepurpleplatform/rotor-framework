@@ -719,9 +719,18 @@ namespace Rotor
             ' Notify all ancestor groups BEFORE applying focus (from highest ancestor to closest parent)
             m.notifyFocusAtAncestorGroups(focusItem.HID, allAffectedGroups)
 
+            ' A group callback may have re-rendered the target or the last focused item, which replaces its
+            ' FocusItem (same HID, new instance) or removes it, so both are looked up again.
+            focusItem = m.focusItemStack.get(HID)
+            if focusItem = invalid or (isFocused and not m.isFocusableItem(focusItem))
+                if isFocused then m.notifyFocusAtAncestorGroups(m.globalFocusHID, allAffectedGroups)
+                return false
+            end if
+
             ' Blur the previously focused item (after notification)
-            if m.globalFocusHID <> "" and lastFocused <> invalid
-                lastFocused.applyFocus(false, enableNativeFocus)
+            if m.globalFocusHID <> ""
+                lastFocused = m.focusItemStack.get(m.globalFocusHID)
+                if lastFocused <> invalid then lastFocused.applyFocus(false, enableNativeFocus)
             end if
 
             ' Apply focus state (focused/blurred) to the target item.
@@ -742,6 +751,11 @@ namespace Rotor
 
         end function
 
+        function isFocusableItem(focusItem as object) as boolean
+            if focusItem = invalid or focusItem.node = invalid then return false
+            return focusItem.isEnabled <> false and focusItem.node.visible <> false
+        end function
+
         '
         ' notifyFocusAtAncestorGroups - Applies the correct focus state (in focus chain or not) to a list of group HIDs
         '
@@ -754,9 +768,12 @@ namespace Rotor
             if groupHIDs.Count() > 0
                 for each groupHID in groupHIDs
 
+                    ' An earlier group's callback may have removed this group
                     group = m.groupStack.get(groupHID)
-                    isInFocusChain = Rotor.Utils.isAncestorHID(groupHID, HID)
-                    group.applyFocus(isInFocusChain)
+                    if group <> invalid
+                        isInFocusChain = Rotor.Utils.isAncestorHID(groupHID, HID)
+                        group.applyFocus(isInFocusChain)
+                    end if
 
                 end for
             end if
