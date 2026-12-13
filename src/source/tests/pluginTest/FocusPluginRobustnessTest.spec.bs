@@ -386,6 +386,49 @@ namespace tests
             m.assertEqual(focusPlugin.findCommonAncestorHID(headerA.HID, headerA.HID), headerA.HID)
         end function
 
+        ' ======================================================================
+        ' TEST SUITE: key events after destroy
+        ' ======================================================================
+
+        @describe("key events after destroy")
+
+        @it("onKeyEventHandler leaves keys unhandled after the plugin is destroyed")
+        function _()
+            ' Given: A destroyed plugin with the long press feature on
+            focusPlugin = m.fwInstance.plugins.focus
+            focusPlugin.enableLongPressFeature = true
+            m.assertFalse(focusPlugin.isDestroyed)
+            focusPlugin.destroy()
+            m.assertTrue(focusPlugin.isDestroyed)
+
+            ' When: The press and the release of a key still arrive
+            pressResult = focusPlugin.onKeyEventHandler("OK", true)
+            releaseResult = focusPlugin.onKeyEventHandler("OK", false)
+
+            ' Then: Both are left unhandled
+            m.assertFalse(pressResult.handled)
+            m.assertFalse(releaseResult.handled)
+            m.assertEqual(releaseResult.key, "OK")
+        end function
+
+        @it("onKeyEventHandler leaves keys unhandled after the framework is destroyed")
+        function _()
+            ' Given: The framework is destroyed while the long press feature is on
+            focusPlugin = m.fwInstance.plugins.focus
+            focusPlugin.enableLongPressFeature = true
+            m.fwInstance.destroy()
+
+            ' When: The release of the key that closed the app arrives
+            result = focusPlugin.onKeyEventHandler("OK", false)
+
+            ' Then: It is left unhandled
+            m.assertTrue(focusPlugin.isDestroyed)
+            m.assertFalse(result.handled)
+
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(getFocusTestTemplate())
+        end function
+
         ' fbRoot: fbLeft on the left, the fbRight group (fbRight1, fbRight2) on the right; focus on fbLeft
         sub renderFallbackTemplate(rightDefaultFocusId as string)
             template = {

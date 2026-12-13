@@ -410,6 +410,7 @@ namespace Rotor
         enableFocusNavigation = true
 
         ' State tracking
+        isDestroyed = false
         globalFocusHID = ""
         globalFocusId = ""
         lastNavigationDirection = ""
@@ -1075,6 +1076,8 @@ namespace Rotor
 
         ' * KEY EVENT HANDLER
         function onKeyEventHandler(key as string, press as boolean) as object
+            ' The scene can still deliver a key after destroy() (e.g. the release of the key that confirmed the exit)
+            if m.isDestroyed then return m.parseOnKeyEventResult(key, false, false)
             ' Check long-press
             if m.enableLongPressFeature = true
                 m.checkLongPressState(key, press)
@@ -1274,6 +1277,7 @@ namespace Rotor
             ' remaining stack references and release plugin-level resources -- we do
             ' NOT re-run remove()/entry.destroy(), which would touch already-freed
             ' widget nodes and crash.
+            m.isDestroyed = true
             m.groupStack.clear()
             m.focusItemStack.clear()
             if m.longPressTimer <> invalid
