@@ -997,7 +997,7 @@ namespace Rotor
                 else
                     ' String nodeId - try to resolve target
                     if nodeId <> ""
-                        otherGroup = m.groupStack.getByNodeId(nodeId)
+                        otherGroup = m.findGroupByNodeIdNearest(nodeId, groupHID)
                         if otherGroup <> invalid
                             newHID = m.capturingFocus_recursively(otherGroup.HID, direction)
                         end if
@@ -1036,6 +1036,41 @@ namespace Rotor
             end while
 
             return newHID
+        end function
+
+        ' A direction config names a group by node id, and the same id can exist in several subtrees
+        ' (e.g. two stacked screens of the same kind). The group sharing the deepest widget ancestor
+        ' with the declaring group wins; on a tie the first match, as before.
+        function findGroupByNodeIdNearest(nodeId as string, fromHID as string) as object
+            nearestGroup = invalid
+            nearestDepth = -1
+            groups = m.groupStack.getAll()
+            for each HID in groups
+                group = groups[HID]
+                if group.id = nodeId
+                    depth = Len(m.findCommonAncestorHID(HID, fromHID))
+                    if depth > nearestDepth
+                        nearestGroup = group
+                        nearestDepth = depth
+                    end if
+                end if
+            end for
+            return nearestGroup
+        end function
+
+        function findCommonAncestorHID(HID as string, otherHID as string) as string
+            maxLength = Len(HID)
+            if Len(otherHID) < maxLength then maxLength = Len(otherHID)
+            length = 0
+            while length < maxLength and Mid(HID, length + 1, 1) = Mid(otherHID, length + 1, 1)
+                length++
+            end while
+            ' A common character prefix can end inside a sibling's HID segment, so it is shortened to a real widget
+            commonHID = Left(HID, length)
+            while Len(commonHID) > 1 and not m.widgetTree.hasByHID(commonHID)
+                commonHID = Left(commonHID, Len(commonHID) - 1)
+            end while
+            return commonHID
         end function
 
         ' * KEY EVENT HANDLER

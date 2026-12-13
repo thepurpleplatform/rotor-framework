@@ -335,6 +335,57 @@ namespace tests
             m.assertEqual(rightGroup.getFallbackNodeId(), "fbRight1")
         end function
 
+        ' ======================================================================
+        ' TEST SUITE: direction node id resolves to the nearest group
+        ' ======================================================================
+
+        @describe("direction node id resolves to the nearest group")
+
+        @it("moves the focus to the group of the same subtree when two subtrees share the node id")
+        function _()
+            ' Given: Two pages with the same "header" and "sections" group ids
+            m.renderTwinPagesTemplate()
+            focusPlugin = m.fwInstance.plugins.focus
+
+            ' When / Then: Down from each page's header lands on that page's sections
+            m.fwInstance.getWidget("twHeaderItemA").setFocus()
+            m.fwInstance.getWidget("twHeaderItemA").triggerKeyPress("down")
+            m.assertEqual(focusPlugin.globalFocusId, "twSectionItemA")
+
+            m.fwInstance.getWidget("twHeaderItemB").setFocus()
+            m.fwInstance.getWidget("twHeaderItemB").triggerKeyPress("down")
+            m.assertEqual(focusPlugin.globalFocusId, "twSectionItemB")
+        end function
+
+        @it("findGroupByNodeIdNearest returns the group sharing the deepest ancestor")
+        function _()
+            ' Given: Two pages with the same "header" and "sections" group ids
+            m.renderTwinPagesTemplate()
+            focusPlugin = m.fwInstance.plugins.focus
+            headerA = m.fwInstance.getWidget("twPageA/header")
+            headerB = m.fwInstance.getWidget("twPageB/header")
+
+            ' Then: Each header resolves "sections" in its own page
+            m.assertEqual(focusPlugin.findGroupByNodeIdNearest("sections", headerA.HID).HID, m.fwInstance.getWidget("twPageA/sections").HID)
+            m.assertEqual(focusPlugin.findGroupByNodeIdNearest("sections", headerB.HID).HID, m.fwInstance.getWidget("twPageB/sections").HID)
+            m.assertInvalid(focusPlugin.findGroupByNodeIdNearest("missing", headerA.HID))
+        end function
+
+        @it("findCommonAncestorHID returns the HID of a real common ancestor widget")
+        function _()
+            ' Given: Two pages under one root
+            m.renderTwinPagesTemplate()
+            focusPlugin = m.fwInstance.plugins.focus
+            headerA = m.fwInstance.getWidget("twPageA/header")
+            sectionsA = m.fwInstance.getWidget("twPageA/sections")
+            headerB = m.fwInstance.getWidget("twPageB/header")
+
+            ' Then: Siblings share their page, the two pages share the root
+            m.assertEqual(focusPlugin.findCommonAncestorHID(headerA.HID, sectionsA.HID), m.fwInstance.getWidget("twPageA").HID)
+            m.assertEqual(focusPlugin.findCommonAncestorHID(headerA.HID, headerB.HID), m.fwInstance.getWidget("twRoot").HID)
+            m.assertEqual(focusPlugin.findCommonAncestorHID(headerA.HID, headerA.HID), headerA.HID)
+        end function
+
         ' fbRoot: fbLeft on the left, the fbRight group (fbRight1, fbRight2) on the right; focus on fbLeft
         sub renderFallbackTemplate(rightDefaultFocusId as string)
             template = {
@@ -376,6 +427,61 @@ namespace tests
             m.fwInstance.plugins.focus.enableLongPressFeature = false
             m.fwInstance.getWidget("fbLeft").setFocus()
         end sub
+
+        ' twRoot: two pages (twPageA, twPageB), each with a "header" group whose down is "sections"
+        sub renderTwinPagesTemplate()
+            template = {
+                id: "twRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "twPageA" },
+                children: [
+                    m.twinPage("A", 0),
+                    m.twinPage("B", 400)
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+        end sub
+
+        function twinPage(suffix as string, x as integer) as object
+            return {
+                id: `twPage${suffix}`,
+                nodeType: "Group",
+                fields: { translation: [x, 0] },
+                focusGroup: { defaultFocusId: "header" },
+                children: [
+                    {
+                        id: "header",
+                        nodeType: "Group",
+                        focusGroup: { down: "sections" },
+                        children: [
+                            {
+                                id: `twHeaderItem${suffix}`,
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50 },
+                                focus: {}
+                            }
+                        ]
+                    },
+                    {
+                        id: "sections",
+                        nodeType: "Group",
+                        focusGroup: {},
+                        children: [
+                            {
+                                id: `twSectionItem${suffix}`,
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50, translation: [0, 200] },
+                                focus: {}
+                            }
+                        ]
+                    }
+                ]
+            }
+        end function
 
     end class
 end namespace
