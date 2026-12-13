@@ -154,7 +154,7 @@ Direction properties (`up`, `down`, `left`, `right`, `back`) accept different va
 
 | Value | Behavior |
 |-------|----------|
-| `"nodeId"` (string) | Navigate to that group/item — **may exit group** |
+| `"nodeId"` (string) | Navigate to that group/item — **may exit group**. When several groups share the node ID (e.g. two stacked screens of the same kind), the one nearest to the declaring group wins (deepest common ancestor widget) |
 | `function() as string` | Dynamic, evaluated at runtime |
 | `true` | **Blocks exit** (stays on current element, key is consumed) |
 | `false` / `""` / undefined | Continue bubbling to next ancestor group |
@@ -179,8 +179,8 @@ Direction properties (`up`, `down`, `left`, `right`, `back`) accept different va
 6. **Focus Application** — When focus is set, calls `onFocusChanged`, `onFocus`/`onBlur` callbacks
 7. **State Update** — Updates `node.isFocused` on all focus-configured widgets. Updates `viewModelState.isFocused` only on ViewModel widgets. Use the injected `m.isFocused()` method for reliable per-widget focus queries.
 8. **Navigation Handling** — Processes key events through static → spatial → bubbling priority chain
-9. **Group Notification** — Notifies all affected ancestor groups of focus chain changes
-10. **Cleanup** — Removes focus config and destroys instances on widget destroy
+9. **Group Notification** — Notifies all affected ancestor groups of focus chain changes. A group callback may re-render or remove focus items: `setFocus` looks the target and the previously focused item up again afterwards, and refuses the target if it is gone, disabled or hidden by then (the groups are notified back)
+10. **Cleanup** — Removes focus config and destroys instances on widget destroy. After the plugin is destroyed, every key event is left unhandled
 
 ---
 
@@ -893,7 +893,7 @@ Group direction triggers **only** when:
 
 ### RULE #6: Group Direction Values
 
-- **String (Node ID)**: Navigate to that group/item — **may exit group**
+- **String (Node ID)**: Navigate to that group/item — **may exit group**. If several groups share the node ID, the one nearest to the declaring group wins
 - **`true`**: **Blocks exit** — stays on current element, key is consumed
 - **`false`** / undefined: Continue bubbling to next ancestor group
 
@@ -939,10 +939,10 @@ FocusItem (no direction) → Spatial nav (nothing) → Group.direction?
 
 ### RULE #11: CapturingFocus Priority
 
-1. `group.lastFocusedHID` (if exists and still valid) [AUTO-SAVED]
-2. `group.defaultFocusId` [CONFIGURED]
+1. `group.lastFocusedHID` (if it still exists and can take the focus: enabled and visible) [AUTO-SAVED]
+2. `group.defaultFocusId` [CONFIGURED] (skipped when it names a disabled or hidden focus item)
 3. Deep search (if defaultFocusId not found in immediate children)
-4. **Child member fallback** — if no `defaultFocusId` is configured, picks an available group member (focusItem) so focus is not lost. Note: the selection order is non-deterministic (depends on internal associative array iteration), so `defaultFocusId` is always recommended for predictable behavior.
+4. **Child member fallback** — picks a group member that can take the focus (a nested group, or an enabled and visible focusItem) so focus is not lost. When no member can, the focus stays where it is. Note: the selection order is non-deterministic (depends on internal associative array iteration), so `defaultFocusId` is always recommended for predictable behavior.
 
 ### RULE #11b: Focus Memory Configuration
 
