@@ -1574,9 +1574,8 @@ namespace Rotor
             function getFallbackNodeId() as string
                 if m.lastFocusedHID <> ""
                     ' Note: lastFocusedHID is already a HID, not a nodeId, so we need to get the nodeId
-                    lastFocusedItem = m.focusItemsRef.get(m.lastFocusedHID)
-                    if lastFocusedItem <> invalid
-                        return lastFocusedItem.id
+                    if m.isFocusableMember(m.lastFocusedHID) and m.focusItemsRef.has(m.lastFocusedHID)
+                        return m.focusItemsRef.get(m.lastFocusedHID).id
                     end if
                 end if
 
@@ -1594,7 +1593,7 @@ namespace Rotor
 
                 ' Use lastFocusedHID if available AND still exists (check both focusItems and groups)
                 if not m.isSpatialEnterEnabledForDirection(direction) and m.lastFocusedHID <> ""
-                    if m.focusItemsRef.has(m.lastFocusedHID) or m.groupsRef.has(m.lastFocusedHID)
+                    if m.isFocusableMember(m.lastFocusedHID)
                         return m.lastFocusedHID
                     end if
                 end if
@@ -1609,24 +1608,32 @@ namespace Rotor
                 focusItemsHIDlist = m.getGroupMembersHIDs()
 
                 if defaultFocusId <> ""
-                    if focusItemsHIDlist.Count() > 0
-                        ' Try find valid HID in focusItems by node id
-                        focusItemHID = m.findHIDinFocusItemsByNodeId(defaultFocusId, focusItemsHIDlist)
-                        if focusItemHID <> ""
-                            return focusItemHID
-                        end if
-                    end if
+                    ' Try find valid HID in focusItems by node id
+                    focusItemHID = m.findHIDinFocusItemsByNodeId(defaultFocusId, focusItemsHIDlist)
                     ' If not found as focusItem, return defaultFocusId string
                     ' so capturingFocus_recursively can try to resolve it as a group
-                    return defaultFocusId
+                    if focusItemHID = "" then return defaultFocusId
+                    if m.isFocusableMember(focusItemHID) then return focusItemHID
                 end if
 
-                ' Last resort: pick the first available member of the group
+                ' Last resort: pick the first member that can take the focus
+                for each memberHID in focusItemsHIDlist
+                    if m.isFocusableMember(memberHID) then return memberHID
+                end for
+                ' No member can take the focus: the first one keeps the earlier outcome (focus stays where it is)
                 if focusItemsHIDlist.Count() > 0
                     return focusItemsHIDlist[0]
                 end if
 
                 return HID
+            end function
+
+            ' A nested group always qualifies; a focus item only when it is enabled and visible
+            function isFocusableMember(HID as string) as boolean
+                if m.groupsRef.has(HID) then return true
+                focusItem = m.focusItemsRef.get(HID)
+                if focusItem = invalid or focusItem.node = invalid then return false
+                return focusItem.isEnabled <> false and focusItem.node.visible <> false
             end function
 
             function findHIDinFocusItemsByNodeId(nodeId as string, focusItemsHIDlist as object) as string

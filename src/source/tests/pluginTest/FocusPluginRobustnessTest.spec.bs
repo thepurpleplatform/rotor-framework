@@ -247,5 +247,135 @@ namespace tests
             m.assertTrue(m.fwInstance.getWidget("raNew").isFocused())
         end function
 
+        ' ======================================================================
+        ' TEST SUITE: group fallback skips members that cannot take the focus
+        ' ======================================================================
+
+        @describe("group fallback skips members that cannot take the focus")
+
+        @it("does not return to a disabled last focused member")
+        function _()
+            ' Given: fbRight remembers fbRight2, which is disabled afterwards
+            m.renderFallbackTemplate("")
+            focusPlugin = m.fwInstance.plugins.focus
+            m.fwInstance.getWidget("fbRight2").setFocus()
+            m.fwInstance.getWidget("fbLeft").setFocus()
+            rightGroup = focusPlugin.groupStack.get(m.fwInstance.getWidget("fbRight").HID)
+            m.assertEqual(rightGroup.lastFocusedHID, m.fwInstance.getWidget("fbRight2").HID)
+            m.fwInstance.getWidget("fbRight2").render({ focus: { isEnabled: false } })
+
+            ' When: The focus enters the group
+            isChanged = focusPlugin.setFocus("fbRight")
+
+            ' Then: The first member that can take the focus gets it
+            m.assertTrue(isChanged)
+            m.assertEqual(focusPlugin.globalFocusId, "fbRight1")
+        end function
+
+        @it("does not return to an invisible last focused member")
+        function _()
+            ' Given: fbRight remembers fbRight2, which is hidden afterwards
+            m.renderFallbackTemplate("")
+            focusPlugin = m.fwInstance.plugins.focus
+            m.fwInstance.getWidget("fbRight2").setFocus()
+            m.fwInstance.getWidget("fbLeft").setFocus()
+            m.fwInstance.getWidget("fbRight2").node.visible = false
+
+            ' When: The focus enters the group
+            isChanged = focusPlugin.setFocus("fbRight")
+
+            ' Then: The visible member gets the focus
+            m.assertTrue(isChanged)
+            m.assertEqual(focusPlugin.globalFocusId, "fbRight1")
+        end function
+
+        @it("skips a disabled defaultFocusId member")
+        function _()
+            ' Given: fbRight defaults to fbRight1, which is disabled
+            m.renderFallbackTemplate("fbRight1")
+            focusPlugin = m.fwInstance.plugins.focus
+            m.fwInstance.getWidget("fbRight1").render({ focus: { isEnabled: false } })
+
+            ' When: The focus enters the group
+            isChanged = focusPlugin.setFocus("fbRight")
+
+            ' Then: The member that can take the focus gets it
+            m.assertTrue(isChanged)
+            m.assertEqual(focusPlugin.globalFocusId, "fbRight2")
+        end function
+
+        @it("leaves the focus in place when no member can take it")
+        function _()
+            ' Given: Every member of fbRight is disabled
+            m.renderFallbackTemplate("")
+            focusPlugin = m.fwInstance.plugins.focus
+            m.fwInstance.getWidget("fbRight1").render({ focus: { isEnabled: false } })
+            m.fwInstance.getWidget("fbRight2").render({ focus: { isEnabled: false } })
+
+            ' When: The focus is asked to enter the group
+            isChanged = focusPlugin.setFocus("fbRight")
+
+            ' Then: Nothing changes
+            m.assertFalse(isChanged)
+            m.assertEqual(focusPlugin.globalFocusId, "fbLeft")
+        end function
+
+        @it("getFallbackNodeId skips a disabled last focused member")
+        function _()
+            ' Given: fbRight remembers fbRight2, which is disabled afterwards
+            m.renderFallbackTemplate("fbRight1")
+            focusPlugin = m.fwInstance.plugins.focus
+            m.fwInstance.getWidget("fbRight2").setFocus()
+            m.fwInstance.getWidget("fbLeft").setFocus()
+            rightGroup = focusPlugin.groupStack.get(m.fwInstance.getWidget("fbRight").HID)
+            m.assertEqual(rightGroup.getFallbackNodeId(), "fbRight2")
+            m.fwInstance.getWidget("fbRight2").render({ focus: { isEnabled: false } })
+
+            ' Then: The fallback node id is the defaultFocusId
+            m.assertEqual(rightGroup.getFallbackNodeId(), "fbRight1")
+        end function
+
+        ' fbRoot: fbLeft on the left, the fbRight group (fbRight1, fbRight2) on the right; focus on fbLeft
+        sub renderFallbackTemplate(rightDefaultFocusId as string)
+            template = {
+                id: "fbRoot",
+                nodeType: "Group",
+                focusGroup: { defaultFocusId: "fbLeft" },
+                children: [
+                    {
+                        id: "fbLeft",
+                        nodeType: "Rectangle",
+                        fields: { width: 100, height: 50 },
+                        focus: {}
+                    },
+                    {
+                        id: "fbRight",
+                        nodeType: "Group",
+                        focusGroup: { defaultFocusId: rightDefaultFocusId },
+                        children: [
+                            {
+                                id: "fbRight1",
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50, translation: [200, 0] },
+                                focus: {}
+                            },
+                            {
+                                id: "fbRight2",
+                                nodeType: "Rectangle",
+                                fields: { width: 100, height: 50, translation: [200, 100] },
+                                focus: {}
+                            }
+                        ]
+                    }
+                ]
+            }
+
+            m.fwInstance.destroy()
+            m.fwInstance = new Rotor.Framework()
+            m.fwInstance.render(template)
+            m.fwInstance.plugins.focus.enableLongPressFeature = false
+            m.fwInstance.getWidget("fbLeft").setFocus()
+        end sub
+
     end class
 end namespace
